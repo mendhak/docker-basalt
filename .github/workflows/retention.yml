@@ -1,8 +1,8 @@
 name: Retention
 
-# Deletes old GHCR versions of the image, keeping the newest N tagged
-# versions. But leaves untagged manifests alone, clean those from the package
-# settings page if they ever grow too many.
+# Keeps the newest N release-tagged (v*) versions plus the version currently
+# tagged "latest", and deletes every other version. Old :latest builds lose
+# their tag when a newer one is pushed, so those are cleaned up here too.
 
 on:
   schedule:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       keep:
-        description: Number of tagged versions to keep
+        description: Number of release-tagged (v*) versions to keep
         required: false
         default: "10"
         type: string
@@ -32,22 +32,25 @@ jobs:
 
           gh api --paginate "users/${pkg}/versions" | jq -s 'add' > versions.json
 
-          # Tagged versions only, newest first.
-          jq -r '.[]
-                  | select((.metadata.container.tags // []) | length > 0)
-                  | "\(.created_at) \(.id)"' versions.json | sort -r > tagged.txt
+          # One line per version: created_at, id, comma-joined tags. Newest first.
+          jq -r '.[] | "\(.created_at) \(.id) \((.metadata.container.tags // []) | join(","))"' \
+            versions.json | sort -r > versions.txt
 
-          total=$(wc -l < tagged.txt)
-          echo "Tagged versions on GHCR: ${total}. Keeping the newest ${KEEP}."
+          # Keep the newest KEEP release-tagged versions, plus the newest :latest one.
+          {
+            awk '$3 ~ /(^|,)v/' versions.txt | head -n "${KEEP}"
+            awk '$3 ~ /(^|,)latest(,|$)/' versions.txt | head -n 1
+          } | cut -d' ' -f2 | sort -u > keep.txt
 
-          if [ "${total}" -le "${KEEP}" ]; then
-            echo "Nothing to delete."
-            exit 0
-          fi
+          # Delete everything that is not kept.
+          cut -d' ' -f2 versions.txt | sort > all.txt
+          comm -23 all.txt keep.txt > delete.txt
 
-          tail -n +"$((KEEP + 1))" tagged.txt | cut -d' ' -f2 | while read -r id; do
+          echo "Keeping $(wc -l < keep.txt) version(s), deleting $(wc -l < delete.txt)."
+
+          while read -r id; do
             echo "Deleting version ${id}"
             gh api --method DELETE "users/${pkg}/versions/${id}"
-          done
+          done < delete.txt
 
           echo "Done."
