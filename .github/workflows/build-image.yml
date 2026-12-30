@@ -1,7 +1,7 @@
 name: Build image
 
 # Builds the Dockerfile from upstream basalt repo's release tag. Push to 
-# GHCR as ghcr.io/mendhak/docker-basalt:<tag>. Match the tag. 
+# GHCR as ghcr.io/mendhak/basalt:<tag>. Match the tag. 
 
 on:
   schedule:
@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false # Builds can be long, so just queue them
 
 env:
-  IMAGE: ghcr.io/mendhak/docker-basalt
+  IMAGE: ghcr.io/mendhak/basalt
   UPSTREAM_REPO: jesdga95/basalt
 
 jobs:

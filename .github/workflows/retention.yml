@@ -28,7 +28,7 @@ jobs:
           KEEP: ${{ inputs.keep || '10' }}
         run: |
           set -euo pipefail
-          pkg="mendhak/docker-basalt"
+          pkg="mendhak/basalt"
 
           gh api --paginate "users/${pkg}/versions" | jq -s 'add' > versions.json
 
