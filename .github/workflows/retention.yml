@@ -1,0 +1,53 @@
+name: Retention
+
+# Deletes old GHCR versions of the image, keeping the newest N tagged
+# versions. But leaves untagged manifests alone, clean those from the package
+# settings page if they ever grow too many.
+
+on:
+  schedule:
+    - cron: "41 5 * * 0" 
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: Number of tagged versions to keep
+        required: false
+        default: "10"
+        type: string
+
+permissions:
+  packages: write
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ inputs.keep || '10' }}
+        run: |
+          set -euo pipefail
+          pkg="mendhak/docker-basalt"
+
+          gh api --paginate "users/${pkg}/versions" | jq -s 'add' > versions.json
+
+          # Tagged versions only, newest first.
+          jq -r '.[]
+                  | select((.metadata.container.tags // []) | length > 0)
+                  | "\(.created_at) \(.id)"' versions.json | sort -r > tagged.txt
+
+          total=$(wc -l < tagged.txt)
+          echo "Tagged versions on GHCR: ${total}. Keeping the newest ${KEEP}."
+
+          if [ "${total}" -le "${KEEP}" ]; then
+            echo "Nothing to delete."
+            exit 0
+          fi
+
+          tail -n +"$((KEEP + 1))" tagged.txt | cut -d' ' -f2 | while read -r id; do
+            echo "Deleting version ${id}"
+            gh api --method DELETE "users/${pkg}/versions/${id}"
+          done
+
+          echo "Done."
