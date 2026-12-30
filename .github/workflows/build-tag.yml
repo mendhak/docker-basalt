@@ -43,7 +43,11 @@ jobs:
             tag=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq .tag_name)
           fi
           echo "Building upstream tag ${tag}"
+          # Stamp the commit the tag points at, same label scheme as Build latest.
+          sha=$(gh api "repos/${UPSTREAM_REPO}/commits/${tag}" --jq .sha)
+          echo "Tag ${tag} points at ${sha}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
       - name: Check whether the tag is already published to GHCR
         id: published
@@ -83,6 +87,9 @@ jobs:
           context: .
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.tag.outputs.sha }}
+            org.opencontainers.image.source=https://github.com/${{ env.UPSTREAM_REPO }}
           push: true
           cache-from: type=gha
           cache-to: type=gha,mode=max

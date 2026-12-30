@@ -1,10 +1,13 @@
 name: Build latest
 
-# Always build the latest tag. 
+# Builds the Dockerfile from the upstream default branch HEAD, whatever is in 
+# the repo at that moment. Push to GHCR as ghcr.io/mendhak/basalt:latest. 
+# Each push stamps an org.opencontainers.image.revision label, so the next run 
+# can compare it against upstream HEAD and skip a pointless build. 
 
 on:
   schedule:
-    - cron: "7 6 * * *" 
+    - cron: "7 6 * * *" # Daily, staggered after the Build tag run. 
   workflow_dispatch:
 
 permissions:
@@ -13,7 +16,7 @@ permissions:
 
 concurrency:
   group: build-latest
-  cancel-in-progress: false 
+  cancel-in-progress: false # Builds can be long, so just queue them
 
 env:
   IMAGE: ghcr.io/mendhak/basalt
@@ -23,16 +26,46 @@ jobs:
   build-latest:
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve upstream HEAD
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # The commits endpoint without a ref is the default branch HEAD.
+          sha=$(gh api "repos/${UPSTREAM_REPO}/commits?per_page=1" --jq '.[0].sha')
+          echo "Upstream HEAD is ${sha}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether :latest already carries that commit
+        id: check
+        run: |
+          set -u
+          head_sha="${{ steps.head.outputs.sha }}"
+          # Use docker buildx to get the revision label from :latest to figure out if it already matches the basalt repo's HEAD sha. 
+          revision=$(docker buildx imagetools inspect --format '{{ json .Image }}' "${IMAGE}:latest" 2>/dev/null |
+            jq -r '.config.Labels["org.opencontainers.image.revision"] // empty') || revision=""
+          echo ":latest currently carries revision: ${revision:-none}"
+          if [ -n "${revision}" ] && [ "${revision}" = "${head_sha}" ]; then
+            echo "Already built from upstream HEAD, nothing to do."
+            echo "uptodate=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "uptodate=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out upstream default branch
+        if: steps.check.outputs.uptodate != 'true'
         uses: actions/checkout@v4
         with:
           repository: ${{ env.UPSTREAM_REPO }}
           fetch-depth: 1
 
       - name: Set up Docker Buildx
+        if: steps.check.outputs.uptodate != 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
+        if: steps.check.outputs.uptodate != 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -40,15 +73,20 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push latest
+        if: steps.check.outputs.uptodate != 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:latest
           push: true
+          labels: |
+            org.opencontainers.image.revision=${{ steps.head.outputs.sha }}
+            org.opencontainers.image.source=https://github.com/${{ env.UPSTREAM_REPO }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Version test
+        if: steps.check.outputs.uptodate != 'true'
         run: |
           docker run --rm --entrypoint basalt "${IMAGE}:latest" --version
